@@ -1,6 +1,7 @@
 /**
  * Creates a deep clone of an object or array, creating a new copy of all nested objects and arrays.
- * This function handles circular references and complex JavaScript types.
+ * Keeps cycles and shared references, including keys and values in maps.
+ * Copies own enumerable string and symbol properties. Functions are kept by reference.
  * 
  * @template T - The type of value to clone
  * @param value - The value to clone
@@ -28,63 +29,59 @@
  * console.log(cloneCircular.self === cloneCircular); // true
  */
 export function deepClone<T>(value: T, refs = new WeakMap()): T {
-  // Handle null, undefined and primitive types
-  if (value === null || value === undefined) {
-    return value;
+  const pending: object[] = [];
+
+  // Register each clone before following any of its references. Even a Date
+  // or RegExp can be used as a map key and elsewhere in the same object.
+  function copy(item: unknown): unknown {
+    if (item === null || typeof item !== 'object') return item;
+    if (refs.has(item)) return refs.get(item);
+
+    let clone: object;
+    if (Array.isArray(item)) {
+      // Copy only present indices below, preserving gaps and trailing holes.
+      clone = new Array(item.length);
+    } else if (item instanceof Date) {
+      clone = new Date(item.getTime());
+    } else if (item instanceof RegExp) {
+      const pattern = new RegExp(item.source, item.flags);
+      pattern.lastIndex = item.lastIndex;
+      clone = pattern;
+    } else if (item instanceof Set) {
+      clone = new Set();
+    } else if (item instanceof Map) {
+      clone = new Map();
+    } else {
+      clone = Object.create(Object.getPrototypeOf(item));
+    }
+
+    refs.set(item, clone);
+    pending.push(item);
+    return clone;
   }
 
-  if (!(value instanceof Object)) {
-    return value;
+  const result = copy(value);
+  // Process one object at a time so nesting depth does not consume the call stack.
+  while (pending.length > 0) {
+    const source = pending.pop()!;
+    const target = refs.get(source);
+
+    if (source instanceof Set) {
+      for (const item of source) target.add(copy(item));
+    } else if (source instanceof Map) {
+      for (const [key, item] of source) target.set(copy(key), copy(item));
+    }
+
+    for (const key of Reflect.ownKeys(source)) {
+      if (!Object.prototype.propertyIsEnumerable.call(source, key)) continue;
+      Object.defineProperty(target, key, {
+        value: copy(Reflect.get(source, key)),
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    }
   }
 
-  // Handle built-in special types
-  if (value instanceof Date) {
-    return new Date(value.getTime()) as unknown as T;
-  }
-
-  if (value instanceof RegExp) {
-    return new RegExp(value.source, value.flags) as unknown as T;
-  }
-
-  // Check for circular references
-  if (refs.has(value as object)) {
-    return refs.get(value as object);
-  }
-
-  // Handle arrays
-  if (Array.isArray(value)) {
-    const clone: unknown[] = [];
-    refs.set(value, clone);
-    clone.push(...value.map(item => deepClone(item, refs)));
-    return clone as unknown as T;
-  }
-
-  // Handle Set
-  if (value instanceof Set) {
-    const clone = new Set();
-    refs.set(value, clone);
-    value.forEach(item => clone.add(deepClone(item, refs)));
-    return clone as unknown as T;
-  }
-
-  // Handle Map
-  if (value instanceof Map) {
-    const clone = new Map();
-    refs.set(value, clone);
-    value.forEach((val, key) => clone.set(deepClone(key, refs), deepClone(val, refs)));
-    return clone as unknown as T;
-  }
-
-  // Handle objects
-  const clone = Object.create(Object.getPrototypeOf(value));
-  refs.set(value as object, clone);
-
-  return Object.assign(
-    clone,
-    Object.fromEntries(
-      Object.entries(value as object).map(
-        ([key, val]) => [key, deepClone(val, refs)]
-      )
-    )
-  );
+  return result as T;
 }

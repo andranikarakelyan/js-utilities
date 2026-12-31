@@ -667,7 +667,20 @@ console.log(cloneData.date instanceof Date); // true
 console.log(cloneData.regex instanceof RegExp); // true
 console.log(cloneData.set instanceof Set); // true
 console.log(cloneData.map instanceof Map); // true
+
+// A cloned map still accepts a key from the same cloned object.
+const date = new Date('2025-01-01');
+const indexed = deepClone({ date, counts: new Map([[date, 3]]) });
+console.log(indexed.counts.get(indexed.date)); // 3
+console.log(indexed.date === date); // false
 ```
+
+`deepClone` copies the own enumerable properties of ordinary objects, arrays,
+dates, regular expressions, maps and sets. This includes symbol keys. Shared
+references and cycles stay connected in the copy. Sparse arrays keep their
+holes and regular expressions keep their current `lastIndex`. Functions are
+shared with the original. Getters are read as values, and non-enumerable
+custom properties are skipped.
 
 ### deepMerge
 Deep merges one object into another object, optionally at a specific path. This function modifies the target object and provides powerful path-based merging capabilities for nested data structures.
